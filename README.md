@@ -1,6 +1,6 @@
 # vibre
 
-vibre is a .NET server. It exposes a public readiness endpoint and an HTTP API for device pairing and access management.
+vibre includes a .NET server, an Avalonia desktop client, and a .NET MAUI client for Android and iOS. The clients save server addresses and use the public readiness endpoint to check the selected server.
 
 ## Run locally
 
@@ -10,6 +10,21 @@ curl --fail http://localhost:5067/.well-known/vibe-re/server
 ```
 
 The readiness response identifies protocol version `3` and transport `http`. The server binds to `http://localhost:5067` by default. See [Build and install vibre](docs/installation.md) for a standalone installation.
+
+## Native clients
+
+```sh
+dotnet run --project VibeRe.Desktop
+```
+
+In **Manage servers**, add or edit a server address. The desktop client can start a local server. On a phone, use a reachable HTTPS address such as the server's Tailscale Serve address.
+
+Build the MAUI client with an Android SDK and the `maui-android` workload. For the iOS target, use macOS with Xcode and the `maui` workload.
+
+```sh
+dotnet build VibeRe.Mobile -f net10.0-android
+dotnet build VibeRe.Mobile -f net10.0-ios
+```
 
 ## Device access
 

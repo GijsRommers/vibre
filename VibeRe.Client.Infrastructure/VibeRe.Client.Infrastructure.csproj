@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <ProjectReference Include="..\VibeRe.Lifecycle\VibeRe.Lifecycle.csproj" />
+        <ProjectReference Include="..\VibeRe.Client.Application\VibeRe.Client.Application.csproj" />
+        <ProjectReference Include="..\VibeRe.Contracts\VibeRe.Contracts.csproj" />
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
+    </ItemGroup>
+</Project>
