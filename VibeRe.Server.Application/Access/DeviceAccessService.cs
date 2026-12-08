@@ -85,7 +85,7 @@ public sealed class DeviceAccessService(IDeviceSessionStore store, TimeProvider 
         }
         finally { _pairingGate.Release(); }
         return new(DevicePairingState.Completed, await IssueSessionAsync(deviceName, SessionLifetime,
-            DevicePermissions.ProviderAccess, cancellationToken));
+            DevicePermissions.ServerAccess, cancellationToken));
     }
 
     public async Task<DeviceSessionGrant> IssueSessionAsync(string deviceName, TimeSpan lifetime,
@@ -94,8 +94,8 @@ public sealed class DeviceAccessService(IDeviceSessionStore store, TimeProvider 
         var name = ValidateDeviceName(deviceName);
         if (lifetime <= TimeSpan.Zero || lifetime > SessionLifetime)
             throw new ArgumentOutOfRangeException(nameof(lifetime), "Session lifetime must be positive and no longer than 30 days.");
-        if (!permissions.HasFlag(DevicePermissions.ProviderAccess) ||
-            (permissions & ~(DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices)) != 0)
+        if (!permissions.HasFlag(DevicePermissions.ServerAccess) ||
+            (permissions & ~(DevicePermissions.ServerAccess | DevicePermissions.ManageDevices)) != 0)
             throw new ArgumentOutOfRangeException(nameof(permissions), "Invalid device permissions.");
         cancellationToken.ThrowIfCancellationRequested();
         var token = NewSecret();

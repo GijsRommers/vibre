@@ -20,13 +20,13 @@ public sealed class DeviceSessionStoreTests
         using var fixture = new Fixture();
         await fixture.MigrateAsync();
         var service = fixture.CreateService();
-        var grant = await service.IssueSessionAsync("tablet", TimeSpan.FromDays(30), DevicePermissions.ProviderAccess);
+        var grant = await service.IssueSessionAsync("tablet", TimeSpan.FromDays(30), DevicePermissions.ServerAccess);
         await using (var db = fixture.Factory.CreateDbContext())
         {
             var entity = Assert.Single(await db.DeviceSessions.AsNoTracking().ToArrayAsync());
             Assert.Equal(grant.Device.Id, entity.Id);
             Assert.Equal(Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(grant.Token))), entity.TokenHash);
-            Assert.Equal(DevicePermissions.ProviderAccess, entity.Permissions);
+            Assert.Equal(DevicePermissions.ServerAccess, entity.Permissions);
             Assert.Equal(grant.Device.CreatedAt, entity.CreatedAt);
             Assert.Equal(grant.Device.ExpiresAt, entity.ExpiresAt);
         }
@@ -45,7 +45,7 @@ public sealed class DeviceSessionStoreTests
         var first = fixture.CreateService();
         var second = fixture.CreateService();
         var grant = await first.IssueSessionAsync("desktop", TimeSpan.FromDays(30),
-            DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices);
+            DevicePermissions.ServerAccess | DevicePermissions.ManageDevices);
         Assert.NotNull(await second.ValidateSessionAsync(grant.Token));
         var revokedAt = fixture.Clock.Now;
         Assert.True(await first.RevokeDeviceAsync(grant.Device.Id));
@@ -54,7 +54,7 @@ public sealed class DeviceSessionStoreTests
         Assert.True(await second.RevokeDeviceAsync(grant.Device.Id));
         var info = Assert.Single(await first.ListDevicesAsync());
         Assert.Equal(revokedAt, info.RevokedAt);
-        Assert.Equal(DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices, info.Permissions);
+        Assert.Equal(DevicePermissions.ServerAccess | DevicePermissions.ManageDevices, info.Permissions);
         Assert.False(await first.RevokeDeviceAsync(Guid.NewGuid()));
     }
 
@@ -64,7 +64,7 @@ public sealed class DeviceSessionStoreTests
         using var fixture = new Fixture();
         await fixture.MigrateAsync();
         var service = fixture.CreateService();
-        var grant = await service.IssueSessionAsync("short session", TimeSpan.FromMinutes(5), DevicePermissions.ProviderAccess);
+        var grant = await service.IssueSessionAsync("short session", TimeSpan.FromMinutes(5), DevicePermissions.ServerAccess);
         fixture.Clock.Now = grant.Device.ExpiresAt;
         Assert.Null(await fixture.CreateService().ValidateSessionAsync(grant.Token));
         Assert.Single(await service.ListDevicesAsync());
@@ -80,14 +80,14 @@ public sealed class DeviceSessionStoreTests
         var session = new DeviceSession
         {
             Id = Guid.NewGuid(), Name = "first", TokenHash = new string('A', 64),
-            Permissions = DevicePermissions.ProviderAccess,
+            Permissions = DevicePermissions.ServerAccess,
             CreatedAt = fixture.Clock.Now, ExpiresAt = fixture.Clock.Now.AddDays(30)
         };
         await store.CreateAsync(session);
         await Assert.ThrowsAsync<DbUpdateException>(() => store.CreateAsync(new DeviceSession
         {
             Id = Guid.NewGuid(), Name = "duplicate", TokenHash = session.TokenHash,
-            Permissions = DevicePermissions.ProviderAccess,
+            Permissions = DevicePermissions.ServerAccess,
             CreatedAt = fixture.Clock.Now, ExpiresAt = fixture.Clock.Now.AddDays(30)
         }));
         Assert.Single(await store.ListAsync());
@@ -127,7 +127,7 @@ public sealed class DeviceSessionStoreTests
         Assert.Equal(CredentialKind.ApiKey, Assert.Single(await upgraded.Credentials.ToArrayAsync()).Kind);
         Assert.Equal(mcpId, Assert.Single(await upgraded.McpConnections.ToArrayAsync()).Id);
         Assert.Empty(await upgraded.DeviceSessions.ToArrayAsync());
-        var grant = await fixture.CreateService().IssueSessionAsync("new client", TimeSpan.FromDays(30), DevicePermissions.ProviderAccess);
+        var grant = await fixture.CreateService().IssueSessionAsync("new client", TimeSpan.FromDays(30), DevicePermissions.ServerAccess);
         Assert.NotNull(await fixture.CreateService().ValidateSessionAsync(grant.Token));
     }
 

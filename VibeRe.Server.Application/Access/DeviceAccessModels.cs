@@ -18,6 +18,6 @@ public sealed record DeviceSessionGrant(string Token, DeviceInfo Device)
 }
 
 public sealed record DeviceInfo(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
-    DateTimeOffset? RevokedAt = null, DevicePermissions Permissions = DevicePermissions.ProviderAccess);
+    DateTimeOffset? RevokedAt = null, DevicePermissions Permissions = DevicePermissions.ServerAccess);
 
 public sealed class DeviceAccessLimitException(string message) : InvalidOperationException(message);

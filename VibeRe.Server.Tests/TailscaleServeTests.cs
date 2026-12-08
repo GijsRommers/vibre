@@ -4,9 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Primitives;
 using VibeRe.Contracts;
@@ -289,7 +287,7 @@ public class TailscaleServeTests
     [Fact]
     public async Task ServedPairingGetsSecureHostOnlyCookieAndCannotManageLocalDevices()
     {
-        using var fixture = new SignalRTestServer(token: null);
+        using var fixture = new AccessTestServer(token: null);
         using var server = WithServe(fixture);
         using var remote = new TestBrowser(server, served: true);
         using var local = new TestBrowser(server, served: false);
@@ -298,9 +296,6 @@ public class TailscaleServeTests
         Assert.False(initial.Authorized);
         Assert.False(initial.IsLocal);
         Assert.False(initial.CanManageDevices);
-        using (var unauthenticated = await remote.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1"))
-            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
 
         using var begin = await remote.MutateAsync("/api/access/pairings", new BeginPairingRequest("Tailnet browser"));
         Assert.Equal(HttpStatusCode.OK, begin.StatusCode);
@@ -323,9 +318,6 @@ public class TailscaleServeTests
         Assert.Equal("Tailnet browser", paired.DeviceName);
         Assert.False(paired.IsLocal);
         Assert.False(paired.CanManageDevices);
-        using (var negotiate = await remote.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1"))
-            Assert.Equal(HttpStatusCode.OK, negotiate.StatusCode);
         using (var devices = await remote.SendAsync(HttpMethod.Get, "/api/access/devices"))
             Assert.Equal(HttpStatusCode.Forbidden, devices.StatusCode);
         using (var bootstrap = await remote.MutateAsync("/api/access/local-session"))
@@ -342,16 +334,12 @@ public class TailscaleServeTests
         using (var revoked = await local.MutateAsync($"/api/access/devices/{registeredDevice.Id}", method: HttpMethod.Delete))
             Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
         Assert.False((await remote.StatusAsync()).Authorized);
-        using (var replay = await remote.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1"))
-            Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
-        Assert.Empty(fixture.Secrets.Values);
     }
 
     [Fact]
     public async Task ServeIdentityHeadersDoNotAuthorizeAndEvenRootBearerCannotManageLocally()
     {
-        using var fixture = new SignalRTestServer();
+        using var fixture = new AccessTestServer();
         using var server = WithServe(fixture);
         using var remote = new TestBrowser(server, served: true);
         using (var status = await remote.SendAsync(HttpMethod.Get, "/api/access/status", identity: "administrator@example.com"))
@@ -373,42 +361,26 @@ public class TailscaleServeTests
     [Theory]
     [InlineData(null, false)]
     [InlineData("server-token", true)]
-    public async Task RealLoopbackKestrelWebSocketStillRequiresCredentialsThroughServe(string? token, bool authorized)
+    public async Task RealLoopbackKestrelRequiresCredentialsThroughServe(string? token, bool authorized)
     {
-        using var fixture = new SignalRTestServer();
+        using var fixture = new AccessTestServer();
         using var server = WithServe(fixture);
         server.UseKestrel(0);
         using var http = server.CreateClient();
-        // The TCP connection stays on loopback; only the HTTP authority and proxy headers emulate Serve.
-        await using var hub = new HubConnectionBuilder()
-            .WithUrl(new Uri(http.BaseAddress!, ServerProtocol.AuthHubPath), options =>
-            {
-                options.Transports = HttpTransportType.WebSockets;
-                options.SkipNegotiation = true;
-                options.AccessTokenProvider = () => Task.FromResult(token);
-                options.Headers["Host"] = Host;
-                options.Headers["Origin"] = Origin;
-                options.Headers["X-Forwarded-Host"] = Host;
-                options.Headers["X-Forwarded-Proto"] = "https";
-                options.Headers["X-Forwarded-For"] = "100.101.102.103";
-            }).Build();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        if (authorized)
-        {
-            await hub.StartAsync(timeout.Token);
-            var status = await hub.InvokeAsync<AuthStatusReply>("GetStatus", timeout.Token);
-            Assert.Equal(AuthState.SignedOut, status.State);
-        }
-        else
-        {
-            var error = await Record.ExceptionAsync(() => hub.StartAsync(timeout.Token));
-            Assert.NotNull(error);
-            Assert.Contains("401", error.Message);
-            Assert.False(timeout.IsCancellationRequested, "The handshake must be rejected by authentication, not by timeout.");
-            Assert.Equal(HubConnectionState.Disconnected, hub.State);
-        }
-        Assert.NotEmpty(fixture.HubRequests);
-        Assert.Empty(fixture.Secrets.Values);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/access/status");
+        // The socket stays on loopback while the HTTP authority and headers emulate Serve.
+        request.Headers.Host = Host;
+        request.Headers.Add("Origin", Origin);
+        request.Headers.Add("X-Forwarded-Host", Host);
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-For", "100.101.102.103");
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        var status = (await response.Content.ReadFromJsonAsync<AccessStatusReply>())!;
+        Assert.Equal(authorized, status.Authorized);
+        Assert.False(status.IsLocal);
+        Assert.False(status.CanManageDevices);
     }
 
     [Theory]
@@ -416,7 +388,7 @@ public class TailscaleServeTests
     [InlineData(true)]
     public async Task ProductionPipelineRejectsProxyAndTailscaleHeadersOnLocalhost(bool enabled)
     {
-        using var fixture = new SignalRTestServer(token: null);
+        using var fixture = new AccessTestServer(token: null);
         using var server = enabled ? WithServe(fixture) : fixture.WithWebHostBuilder(_ => { });
         using var http = server.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         foreach (var header in new[] { "Forwarded", "X-Forwarded-For", "Tailscale-User-Login" })
@@ -486,7 +458,7 @@ public class TailscaleServeTests
         Assert.Equal(originalHost, context.Request.Host);
     }
 
-    private static WebApplicationFactory<Program> WithServe(SignalRTestServer server) =>
+    private static WebApplicationFactory<Program> WithServe(AccessTestServer server) =>
         server.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {

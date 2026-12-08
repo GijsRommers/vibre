@@ -1,15 +1,9 @@
-using Latchkey.Extensions.DependencyInjection;
-using VibeRe.Server.Application.Access;
-using VibeRe.Server.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using VibeRe.Server.Application.Secrets;
+using VibeRe.Server.Application.Access;
 using VibeRe.Server.Infrastructure.Persistence;
 using VibeRe.Server.Infrastructure.Persistence.Interceptors;
-using VibeRe.Server.Infrastructure.Secrets;
-using VibeRe.Server.Application.Providers.Auth;
-using VibeRe.Server.Application.Providers.Profiles;
-using VibeRe.Server.Infrastructure.Providers.Mistral.Auth;
+using VibeRe.Server.Services;
 
 namespace VibeRe.Server;
 
@@ -23,8 +17,6 @@ internal static class DependencyInjection
         services.AddSingleton<IDeviceAccessService>(sp => sp.GetRequiredService<DeviceAccessService>());
         services.AddSingleton<IDeviceSessionIssuer>(sp => sp.GetRequiredService<DeviceAccessService>());
         services.AddSingleton<ClientAccessPolicy>();
-        services.AddSingleton<DeviceConnectionGuard>();
-        services.AddSingleton<DeviceAccessHubFilter>();
         services.AddSingleton<TimestampedEntityInterceptor>();
 
         services.AddDbContextFactory<VibeReDbContext>((sp, options) =>
@@ -32,22 +24,6 @@ internal static class DependencyInjection
             options.UseSqlite(configuration.GetConnectionString("VibeRe") ?? DatabaseConnectionString());
             options.AddInterceptors(sp.GetRequiredService<TimestampedEntityInterceptor>());
         });
-
-        services.AddLatchkey("dev.vibe-re");
-        services.AddSingleton<ISecretStore, LatchkeySecretStore>();
-        services.AddSingleton<IProfileRepository, ProfileRepository>();
-        services.AddSingleton<IProviderCredentialStore, ProviderCredentialStore>();
-        services.AddSingleton<ICredentialResolver>(sp => sp.GetRequiredService<IProviderCredentialStore>());
-        services.AddHttpClient<MistralAuthFlow>(client => client.Timeout = TimeSpan.FromSeconds(20))
-            .RemoveAllLoggers()
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-        services.AddHttpClient<MistralBrowserAuthFlow>(client => client.Timeout = TimeSpan.FromSeconds(20))
-            .RemoveAllLoggers()
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-        services.AddSingleton<IAuthFlow>(sp => sp.GetRequiredService<MistralAuthFlow>());
-        services.AddSingleton<IBrowserAuthFlow>(sp => sp.GetRequiredService<MistralBrowserAuthFlow>());
-        services.AddSingleton<IAuthService, AuthService>();
-        services.AddSingleton<IBrowserAuthService, BrowserAuthService>();
 
         return services;
     }
