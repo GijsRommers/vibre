@@ -4,11 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.SignalR;
-using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using VibeRe.Contracts;
-using VibeRe.Server.Application.Providers.Auth;
 using VibeRe.Server.Application.Access;
 
 namespace VibeRe.Server.Tests;
@@ -21,7 +18,7 @@ public class DeviceAccessIntegrationTests
     [Fact]
     public async Task BrowserPairingWaitsForLocalApprovalAndReturnsOnlyARestrictedCookie()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var browser = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
 
@@ -64,14 +61,12 @@ public class DeviceAccessIntegrationTests
         Assert.Null(device.RevokedAt);
         var credential = CookieValue(cookie);
         Assert.All(browser.Bodies.Concat(admin.Bodies), body => Assert.DoesNotContain(credential, body));
-        Assert.Empty(server.Secrets.Values);
-        Assert.Equal(0, server.Browser.StartCount);
     }
 
     [Fact]
     public async Task PairingProofIsRequiredAndSuccessfulRedemptionIsSingleUse()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var browser = new AccessClient(server, RemoteOrigin);
         using var attacker = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
@@ -94,7 +89,7 @@ public class DeviceAccessIntegrationTests
     [Fact]
     public async Task ExpiredPairingCannotBeApprovedOrRedeemed()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var browser = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         var pairing = await browser.BeginPairingAsync("Tablet");
@@ -108,9 +103,9 @@ public class DeviceAccessIntegrationTests
     }
 
     [Fact]
-    public async Task NativeRedemptionReturnsAProviderTokenWithoutIssuingABrowserCookie()
+    public async Task NativeRedemptionReturnsADeviceTokenWithoutIssuingABrowserCookie()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var native = new AccessClient(server, RemoteOrigin, browser: false);
         using var admin = new AccessClient(server, token: RootToken);
         var pairing = await native.BeginPairingAsync("CLI laptop");
@@ -125,12 +120,8 @@ public class DeviceAccessIntegrationTests
         var access = (await status.Content.ReadFromJsonAsync<AccessStatusReply>())!;
         Assert.True(access.Authorized);
         Assert.False(access.CanManageDevices);
-        using var negotiate = await native.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1", token: grant.Token);
-        Assert.Equal(HttpStatusCode.OK, negotiate.StatusCode);
         using var devices = await native.SendAsync(HttpMethod.Get, "/api/access/devices", token: grant.Token);
         Assert.Equal(HttpStatusCode.Forbidden, devices.StatusCode);
-        Assert.Empty(server.Secrets.Values);
     }
 
     [Theory]
@@ -139,7 +130,7 @@ public class DeviceAccessIntegrationTests
     [InlineData("null")]
     public async Task NativeRedemptionRejectsEveryBrowserOriginWithoutConsumingThePairing(string origin)
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var native = new AccessClient(server, RemoteOrigin, browser: false);
         using var admin = new AccessClient(server, token: RootToken);
         var pairing = await native.BeginPairingAsync("CLI laptop");
@@ -160,7 +151,7 @@ public class DeviceAccessIntegrationTests
     [InlineData(RootToken)]
     public async Task LocalSessionBootstrapRequiresTheConfiguredRootCredential(string? configuredToken)
     {
-        using var server = new SignalRTestServer(token: configuredToken);
+        using var server = new AccessTestServer(token: configuredToken);
         using var local = new AccessClient(server);
         var before = await local.StatusAsync();
         Assert.True(before.IsLocal);
@@ -188,7 +179,7 @@ public class DeviceAccessIntegrationTests
     [Fact]
     public async Task ResetClearsRevokedLocalCookieWithoutBypassingCsrfOrAuthorization()
     {
-        using var server = new SignalRTestServer(token: null);
+        using var server = new AccessTestServer(token: null);
         using var browser = new AccessClient(server);
         Assert.True((await browser.StatusAsync()).CanManageDevices);
         using (var established = await browser.MutateAsync(HttpMethod.Post, "/api/access/local-session"))
@@ -209,13 +200,12 @@ public class DeviceAccessIntegrationTests
         var restored = await browser.StatusAsync();
         Assert.True(restored.Authorized);
         Assert.True(restored.CanManageDevices);
-        Assert.Empty(server.Secrets.Values);
     }
 
     [Fact]
-    public async Task ProviderOnlyDeviceCannotApproveListRevokeOrBootstrapEvenOnLoopback()
+    public async Task PairedDeviceCannotApproveListRevokeOrBootstrapEvenOnLoopback()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server);
         using var admin = new AccessClient(server, token: RootToken);
         await PairBrowserAsync(device, admin);
@@ -240,7 +230,7 @@ public class DeviceAccessIntegrationTests
     [Fact]
     public async Task LocalAdminCookieIsOriginScopedAndItsCredentialCannotAdministerARemoteConnection()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var local = new AccessClient(server);
         using var established = await local.MutateAsync(HttpMethod.Post, "/api/access/local-session", token: RootToken);
         Assert.Equal(HttpStatusCode.NoContent, established.StatusCode);
@@ -268,7 +258,7 @@ public class DeviceAccessIntegrationTests
     [Fact]
     public async Task DeviceCookiesForDifferentPortsOnOneHostDoNotOverwriteEachOther()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var admin = new AccessClient(server, token: RootToken);
         var jar = new CookieContainer();
         using var first = new AccessClient(server, "https://localhost:7443", cookies: jar);
@@ -295,17 +285,14 @@ public class DeviceAccessIntegrationTests
     [Theory]
     [InlineData("127.0.0.1", "https://server.example")]
     [InlineData("203.0.113.19", "https://localhost")]
-    public async Task RemoteLegacyRootCanUseProviderHubButCannotManageDevices(string peer, string address)
+    public async Task RemoteAdministratorTokenCannotManageDevices(string peer, string address)
     {
-        using var server = new SignalRTestServer(remoteIp: peer);
+        using var server = new AccessTestServer(remoteIp: peer);
         using var remote = new AccessClient(server, address, RootToken, browser: false);
         var status = await remote.StatusAsync();
         Assert.True(status.Authorized);
         Assert.False(status.IsLocal);
         Assert.False(status.CanManageDevices);
-        using (var negotiate = await remote.SendAsync(HttpMethod.Post,
-                   ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1"))
-            Assert.Equal(HttpStatusCode.OK, negotiate.StatusCode);
         var pairing = await remote.BeginPairingAsync("Remote CLI");
         using (var list = await remote.SendAsync(HttpMethod.Get, "/api/access/devices"))
             Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
@@ -316,7 +303,6 @@ public class DeviceAccessIntegrationTests
             Assert.Equal(HttpStatusCode.Forbidden, revoke.StatusCode);
         using (var bootstrap = await remote.MutateAsync(HttpMethod.Post, "/api/access/local-session"))
             Assert.Equal(HttpStatusCode.Forbidden, bootstrap.StatusCode);
-        Assert.Empty(server.Secrets.Values);
     }
 
     [Theory]
@@ -329,7 +315,7 @@ public class DeviceAccessIntegrationTests
     [InlineData("DELETE", "/api/access/devices/00000000-0000-0000-0000-000000000001")]
     public async Task EveryAccessMutationRequiresMatchingAntiforgeryCookieAndHeader(string method, string path)
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var client = new AccessClient(server, token: RootToken, browser: false);
         var body = new { deviceName = "Tablet", approvalCode = "ABCDEFGH", pairingId = "id", pairingSecret = "secret" };
         using (var missing = await client.SendAsync(new HttpMethod(method), path, body))
@@ -337,13 +323,12 @@ public class DeviceAccessIntegrationTests
         await client.CsrfAsync();
         using (var invalid = await client.SendAsync(new HttpMethod(method), path, body, csrf: "invalid-request-token"))
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Empty(server.Secrets.Values);
     }
 
     [Fact]
     public async Task AntiforgeryTokenFromAnotherBrowserCannotCreatePairing()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var first = new AccessClient(server, RemoteOrigin);
         using var second = new AccessClient(server, RemoteOrigin);
         var csrf = await first.CsrfAsync();
@@ -358,13 +343,13 @@ public class DeviceAccessIntegrationTests
     [InlineData("https://server.example:444")]
     [InlineData("http://server.example")]
     [InlineData("null")]
-    public async Task ForeignAndOpaqueOriginsCannotUseDeviceCookieForApiOrHub(string origin)
+    public async Task ForeignAndOpaqueOriginsCannotUseDeviceCookie(string origin)
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         await PairBrowserAsync(device, admin);
-        foreach (var path in new[] { "/api/access/status", "/api/access/csrf", ServerProtocol.AuthHubPath + "?id=unknown" })
+        foreach (var path in new[] { "/api/access/status", "/api/access/csrf" })
         {
             using var response = await device.SendAsync(HttpMethod.Get, path, origin: origin);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -377,9 +362,25 @@ public class DeviceAccessIntegrationTests
     }
 
     [Fact]
+    public async Task CrossOriginPreflightDoesNotGrantCorsAccess()
+    {
+        using var server = new AccessTestServer();
+        using var client = server.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/api/access/pairings");
+        request.Headers.Add("Origin", "https://other.example");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Headers"));
+    }
+
+    [Fact]
     public async Task InvalidAuthorizationHeaderCannotFallBackToValidDeviceCookie()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         await PairBrowserAsync(device, admin);
@@ -388,22 +389,20 @@ public class DeviceAccessIntegrationTests
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.False((await response.Content.ReadFromJsonAsync<AccessStatusReply>())!.Authorized);
         }
-        using var negotiate = await device.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1", token: "wrong-token");
-        Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
         Assert.True((await device.StatusAsync()).Authorized);
     }
 
     [Fact]
-    public async Task DurableDeviceCredentialInQueryCannotAuthorizeHubEvenWithAValidCookie()
+    public async Task DurableDeviceCredentialInQueryCannotAuthorizeEvenWithAValidCookie()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         var cookie = await PairBrowserAsync(device, admin);
-        using var response = await device.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1&access_token=" + CookieValue(cookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        using var response = await device.SendAsync(HttpMethod.Get,
+            "/api/access/status?access_token=" + CookieValue(cookie));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False((await response.Content.ReadFromJsonAsync<AccessStatusReply>())!.Authorized);
         Assert.DoesNotContain(CookieValue(cookie), await response.Content.ReadAsStringAsync());
         Assert.True((await device.StatusAsync()).Authorized);
     }
@@ -415,7 +414,7 @@ public class DeviceAccessIntegrationTests
     [InlineData(null, "http://localhost")]
     public async Task EveryAccessEndpointRejectsPlainHttpUnlessPeerAndHostAreBothLoopback(string? peer, string address)
     {
-        using var server = new SignalRTestServer(remoteIp: peer);
+        using var server = new AccessTestServer(remoteIp: peer);
         using var client = new AccessClient(server, address, RootToken, browser: false);
         foreach (var path in new[] { "/api/access/status", "/api/access/csrf", "/api/access/devices" })
         {
@@ -425,38 +424,31 @@ public class DeviceAccessIntegrationTests
         }
         using var mutation = await client.SendAsync(HttpMethod.Post, "/api/access/pairings", new BeginPairingRequest("LAN"));
         Assert.Equal(HttpStatusCode.Forbidden, mutation.StatusCode);
-        Assert.Empty(server.Secrets.Values);
     }
 
     [Fact]
     public async Task DeviceCookieCannotAuthorizeAnotherServerEvenWhenExplicitlyCopied()
     {
-        using var first = new SignalRTestServer();
-        using var second = new SignalRTestServer();
+        using var first = new AccessTestServer();
+        using var second = new AccessTestServer();
         using var device = new AccessClient(first, RemoteOrigin);
         using var admin = new AccessClient(first, token: RootToken);
         var cookie = await PairBrowserAsync(device, admin);
         using var other = new AccessClient(second, RemoteOrigin);
         other.Cookies.SetCookies(other.Address, cookie);
         Assert.False((await other.StatusAsync()).Authorized);
-        using var negotiate = await other.SendAsync(HttpMethod.Post,
-            ServerProtocol.AuthHubPath + "/negotiate?negotiateVersion=1");
-        Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
         Assert.True((await device.StatusAsync()).Authorized);
-        Assert.Empty(second.Secrets.Values);
     }
 
     [Fact]
-    public async Task DisconnectRevokesOnlyCurrentDeviceAndLeavesMistralAndOtherDevicesConnected()
+    public async Task DisconnectRevokesOnlyCurrentDevice()
     {
-        using var server = new SignalRTestServer();
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server, RemoteOrigin);
         using var other = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         var cookie = await PairBrowserAsync(device, admin, "First tablet");
         await PairBrowserAsync(other, admin, "Second tablet");
-        await using var provider = server.Connect();
-        await provider.LoginAsync("persisted-provider-key");
 
         using var disconnected = await device.MutateAsync(HttpMethod.Post, "/api/access/disconnect");
         Assert.Equal(HttpStatusCode.NoContent, disconnected.StatusCode);
@@ -465,8 +457,6 @@ public class DeviceAccessIntegrationTests
         // Replaying the old cookie is denied by persistent revocation, not merely cookie deletion.
         device.Cookies.SetCookies(device.Address, cookie);
         Assert.False((await device.StatusAsync()).Authorized);
-        Assert.Contains("persisted-provider-key", server.Secrets.Values.Values);
-        Assert.Equal(AuthState.Authenticated, (await provider.GetStatusAsync()).State);
         var devices = await admin.DevicesAsync();
         Assert.NotNull(devices.Single(item => item.Name == "First tablet").RevokedAt);
         Assert.Null(devices.Single(item => item.Name == "Second tablet").RevokedAt);
@@ -475,114 +465,39 @@ public class DeviceAccessIntegrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HttpRevocationOrExpiryClosesAnExistingBrowserWebSocketAndActiveStream(bool expire)
+    public async Task DeviceSessionIsRejectedAfterExpiryOrRevocation(bool revoke)
     {
-        using var server = new SignalRTestServer();
-        server.Browser.PollState = BrowserPollState.Pending;
+        using var server = new AccessTestServer();
         using var device = new AccessClient(server, RemoteOrigin);
         using var admin = new AccessClient(server, token: RootToken);
         await PairBrowserAsync(device, admin);
+        Assert.True((await device.StatusAsync()).Authorized);
         var id = Assert.Single(await admin.DevicesAsync()).Id;
-        await using var hub = CreateBrowserHub(server, device);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var closed = ClosedSignal(hub);
-        await hub.StartAsync(deadline.Token);
-        var attempt = await hub.InvokeAsync<BrowserLoginReply>("StartBrowserLogin", deadline.Token);
-        await using var stream = hub.StreamAsync<BrowserLoginReply>("WatchBrowserLogin", attempt.AttemptId,
-            deadline.Token).GetAsyncEnumerator();
-        Assert.True(await stream.MoveNextAsync());
-        Assert.Equal(BrowserLoginState.Waiting, stream.Current.State);
-        if (expire)
-            server.Clock.Advance(TimeSpan.FromDays(31));
-        else
-        {
-            using var revoked = await admin.MutateAsync(HttpMethod.Delete, $"/api/access/devices/{id}");
-            Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
-        }
-        await closed.Task.WaitAsync(deadline.Token);
-        Assert.Equal(HubConnectionState.Disconnected, hub.State);
-        var receivedMore = false;
-        try { receivedMore = await stream.MoveNextAsync(); }
-        catch (Exception error) when (error is HubException or OperationCanceledException or IOException) { }
-        Assert.False(receivedMore, "An invalidated device must not receive another provider stream update.");
-        Assert.False(deadline.IsCancellationRequested,
-            "The stream must stop because the device was invalidated, not because the test timed out.");
-        Assert.False((await device.StatusAsync()).Authorized);
-        Assert.Empty(server.Secrets.Values);
-    }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExpiryOrOutOfBandRevocationClosesAnIdleBrowserWebSocketWithinTenSeconds(bool revoke)
-    {
-        using var server = new SignalRTestServer();
-        using var device = new AccessClient(server, RemoteOrigin);
-        using var admin = new AccessClient(server, token: RootToken);
-        await PairBrowserAsync(device, admin);
-        var id = Assert.Single(await admin.DevicesAsync()).Id;
-        await using var hub = CreateBrowserHub(server, device);
-        var closed = ClosedSignal(hub);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await hub.StartAsync(deadline.Token);
-        Assert.Equal(AuthState.SignedOut, (await hub.InvokeAsync<AuthStatusReply>("GetStatus", deadline.Token)).State);
         if (revoke)
-            Assert.True(await server.Services.GetRequiredService<IDeviceAccessService>().RevokeDeviceAsync(id, deadline.Token));
+            Assert.True(await server.Services.GetRequiredService<IDeviceAccessService>().RevokeDeviceAsync(id));
         else
             server.Clock.Advance(TimeSpan.FromDays(31));
-        // No further invocation: the connection guard must invalidate idle WebSockets too.
-        await closed.Task.WaitAsync(deadline.Token);
-        Assert.Equal(HubConnectionState.Disconnected, hub.State);
+
         Assert.False((await device.StatusAsync()).Authorized);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NextHubInvocationCannotMutateProviderStateAfterSessionExpiresOrIsRevoked(bool revoke)
+    [Fact]
+    public async Task ReadinessAdvertisesHttpAndTheProviderHubIsGone()
     {
-        using var server = new SignalRTestServer();
-        using var device = new AccessClient(server, RemoteOrigin);
-        using var admin = new AccessClient(server, token: RootToken);
-        await PairBrowserAsync(device, admin);
-        var id = Assert.Single(await admin.DevicesAsync()).Id;
-        await using var hub = CreateBrowserHub(server, device);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await hub.StartAsync(deadline.Token);
-        Assert.Equal(AuthState.SignedOut, (await hub.InvokeAsync<AuthStatusReply>("GetStatus", deadline.Token)).State);
-        if (revoke)
-            Assert.True(await server.Services.GetRequiredService<IDeviceAccessService>().RevokeDeviceAsync(id, deadline.Token));
-        else
-            server.Clock.Advance(TimeSpan.FromDays(31));
-        var failure = await Record.ExceptionAsync(() => hub.InvokeAsync<AuthStatusReply>("Login", "must-not-be-stored", deadline.Token));
-        Assert.NotNull(failure);
-        Assert.False(deadline.IsCancellationRequested, "Revocation must be checked on the invocation itself.");
-        Assert.Empty(server.Secrets.Values);
-    }
+        using var server = new AccessTestServer();
+        using var client = server.CreateClient();
+        using var readiness = await client.GetAsync(ServerProtocol.ReadinessPath);
+        readiness.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await readiness.Content.ReadAsStringAsync());
+        Assert.Equal(3, json.RootElement.GetProperty("protocolVersion").GetInt32());
+        Assert.Equal("http", json.RootElement.GetProperty("transport").GetString());
 
-    private static TaskCompletionSource ClosedSignal(HubConnection hub)
-    {
-        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        hub.Closed += _ => { signal.TrySetResult(); return Task.CompletedTask; };
-        return signal;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/hubs/v1/auth/negotiate?negotiateVersion=1");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RootToken);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
-
-    private static HubConnection CreateBrowserHub(SignalRTestServer server, AccessClient browser) =>
-        new HubConnectionBuilder().WithUrl(new Uri(browser.Address, ServerProtocol.AuthHubPath), options =>
-        {
-            options.Transports = HttpTransportType.WebSockets;
-            options.SkipNegotiation = true;
-            options.WebSocketFactory = async (context, cancellationToken) =>
-            {
-                var client = server.Server.CreateWebSocketClient();
-                client.ConfigureRequest = request =>
-                {
-                    request.Headers.Origin = browser.Address.GetLeftPart(UriPartial.Authority);
-                    request.Headers.Cookie = browser.Cookies.GetCookieHeader(browser.Address);
-                };
-                return await client.ConnectAsync(context.Uri, cancellationToken);
-            };
-        }).Build();
 
     private static async Task<string> PairBrowserAsync(AccessClient browser, AccessClient admin, string name = "Test browser")
     {
@@ -608,7 +523,7 @@ public class DeviceAccessIntegrationTests
         public CookieContainer Cookies { get; }
         public List<string> Bodies { get; } = [];
 
-        public AccessClient(SignalRTestServer server, string address = "http://localhost", string? token = null,
+        public AccessClient(AccessTestServer server, string address = "http://localhost", string? token = null,
             bool browser = true, CookieContainer? cookies = null)
         {
             _http = server.CreateClient(new WebApplicationFactoryClientOptions

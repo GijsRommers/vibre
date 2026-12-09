@@ -1,6 +1,5 @@
 using VibeRe.Server;
 using VibeRe.Lifecycle;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Globalization;
 using System.Threading.RateLimiting;
@@ -27,15 +26,7 @@ if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://localhost:5067");
 // Keep credentials and ephemeral transport identifiers out of request logs.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting", LogLevel.Warning);
-builder.Logging.AddFilter("Microsoft.AspNetCore.Http.Connections", LogLevel.Warning);
-// Hub invocation arguments include API keys; verbose protocol/frame logging is not safe here either.
-builder.Logging.AddFilter("Microsoft.AspNetCore.SignalR", LogLevel.Warning);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
-builder.Services.AddSignalR(options =>
-{
-    options.EnableDetailedErrors = false;
-    options.AddFilter<DeviceAccessHubFilter>();
-});
 builder.Services.AddAntiforgery(options =>
 {
     options.HeaderName = "X-CSRF-TOKEN";
@@ -67,9 +58,7 @@ var app = builder.Build();
 
 await app.ApplyMigrationsAsync();
 
-// Install WebSocket detection before access checks; the checks also protect negotiation and long polling.
 app.UseMiddleware<TailscaleServeMiddleware>();
-app.UseWebSockets();
 app.UseMiddleware<ServerAccessMiddleware>();
 app.UseRateLimiter();
 app.Use(async (context, next) =>
@@ -80,9 +69,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.MapDeviceAccess();
-app.MapHub<ProviderAuthHub>(ServerProtocol.AuthHubPath);
-
-// Public readiness contains no credentials; clients can identify the runtime before provider login.
+// Public readiness lets clients identify the server before pairing.
 app.MapGet(ServerProtocol.ReadinessPath, () => new
 {
     application = "vibe-re", protocolVersion = ServerProtocol.Version, transport = ServerProtocol.Transport

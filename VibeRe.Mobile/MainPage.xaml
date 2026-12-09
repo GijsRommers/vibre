@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:client="clr-namespace:VibeRe.Client.Application;assembly=VibeRe.Client.Application"
+             x:Class="VibeRe.Mobile.MainPage" x:DataType="client:ConnectionSettingsViewModel" Title="vibre"
+             BackgroundColor="#101010" Shell.NavBarIsVisible="False">
+    <ContentPage.Resources>
+        <Style TargetType="Button">
+            <Setter Property="BackgroundColor" Value="#242424" />
+            <Setter Property="TextColor" Value="#F5F5F5" />
+        </Style>
+    </ContentPage.Resources>
+    <Grid Padding="24" RowDefinitions="Auto,*" RowSpacing="24">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MaximumWidthRequest="480">
+            <Picker Title="Choose a server" ItemsSource="{Binding Servers}" SelectedItem="{Binding SelectedServer}"
+                    IsEnabled="{Binding CanEdit}" TextColor="#F5F5F5" TitleColor="#AAAAAA" />
+            <Button Grid.Column="1" Text="Manage servers" Command="{Binding ToggleServerSettingsCommand}" />
+        </Grid>
+        <ScrollView Grid.Row="1">
+            <VerticalStackLayout Spacing="16" MaximumWidthRequest="480" HorizontalOptions="Fill">
+                <Label Text="{Binding Status}" TextColor="#F5F5F5" />
+                <HorizontalStackLayout Spacing="8">
+                    <Button Text="Refresh" Command="{Binding RefreshCommand}" />
+                    <Button Text="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" />
+                    <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" />
+                </HorizontalStackLayout>
+                <VerticalStackLayout IsVisible="{Binding ShowServerSettings}" Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Connect automatically" TextColor="#F5F5F5" VerticalOptions="Center" />
+                        <Switch Grid.Column="1" IsToggled="{Binding ServerRequired}" IsEnabled="{Binding CanEdit}" />
+                    </Grid>
+                    <Entry Text="{Binding ServerAddress}" Placeholder="Server URL" Keyboard="Url" IsEnabled="{Binding CanEdit}" TextColor="#F5F5F5" />
+                    <HorizontalStackLayout Spacing="8">
+                        <Button Text="Save address" Command="{Binding SaveAddressCommand}" />
+                        <Button Text="Remove" Command="{Binding RemoveServerCommand}" />
+                    </HorizontalStackLayout>
+                    <Label Text="Add a server" FontAttributes="Bold" TextColor="#F5F5F5" />
+                    <Entry Text="{Binding NewServerName}" Placeholder="Name" IsEnabled="{Binding CanEdit}" TextColor="#F5F5F5" />
+                    <Entry Text="{Binding NewServerAddress}" Placeholder="Server URL" Keyboard="Url" IsEnabled="{Binding CanEdit}" TextColor="#F5F5F5" />
+                    <Button Text="Add server" Command="{Binding AddServerCommand}" />
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentPage>

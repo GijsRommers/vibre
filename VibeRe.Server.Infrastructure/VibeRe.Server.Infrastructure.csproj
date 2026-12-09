@@ -6,8 +6,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Latchkey" Version="0.1.0"/>
-        <PackageReference Include="Latchkey.Extensions.DependencyInjection" Version="0.1.0"/>
         <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12"/>
         <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
             <PrivateAssets>all</PrivateAssets>

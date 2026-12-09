@@ -30,7 +30,7 @@ public sealed class DeviceAccessServiceTests
         var grant = Assert.IsType<DeviceSessionGrant>(redeemed.Grant);
         Assert.Equal("My tablet", grant.Device.Name);
         Assert.Equal(f.Clock.Now.AddDays(30), grant.Device.ExpiresAt);
-        Assert.Equal(DevicePermissions.ProviderAccess, grant.Device.Permissions);
+        Assert.Equal(DevicePermissions.ServerAccess, grant.Device.Permissions);
         Assert.Equal(grant.Device, await f.Service.ValidateSessionAsync(grant.Token));
         var consumed = await f.Service.RedeemPairingAsync(pairing.PairingId, pairing.PairingSecret);
         Assert.Equal(DevicePairingState.Unavailable, consumed.State);
@@ -171,12 +171,12 @@ public sealed class DeviceAccessServiceTests
     {
         var f = new Fixture();
         IDeviceSessionIssuer issuer = f.Service;
-        var shortSession = await issuer.IssueSessionAsync("short session", TimeSpan.FromMinutes(5), DevicePermissions.ProviderAccess);
+        var shortSession = await issuer.IssueSessionAsync("short session", TimeSpan.FromMinutes(5), DevicePermissions.ServerAccess);
         var local = await issuer.IssueSessionAsync("local", TimeSpan.FromDays(30),
-            DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices);
+            DevicePermissions.ServerAccess | DevicePermissions.ManageDevices);
         Assert.Equal(f.Clock.Now.AddMinutes(5), shortSession.Device.ExpiresAt);
-        Assert.Equal(DevicePermissions.ProviderAccess, shortSession.Device.Permissions);
-        Assert.Equal(DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices,
+        Assert.Equal(DevicePermissions.ServerAccess, shortSession.Device.Permissions);
+        Assert.Equal(DevicePermissions.ServerAccess | DevicePermissions.ManageDevices,
             (await f.Service.ValidateSessionAsync(local.Token))!.Permissions);
         f.Clock.Now = shortSession.Device.ExpiresAt;
         Assert.Null(await f.Service.ValidateSessionAsync(shortSession.Token));
@@ -225,7 +225,7 @@ public sealed class DeviceAccessServiceTests
         public DeviceAccessService Service { get; }
         public Fixture() => Service = new(Store, Clock);
         public Task<DeviceSessionGrant> IssueAsync(string name) => Service.IssueSessionAsync(name,
-            TimeSpan.FromDays(30), DevicePermissions.ProviderAccess);
+            TimeSpan.FromDays(30), DevicePermissions.ServerAccess);
     }
 
     private sealed class Clock : TimeProvider

@@ -7,13 +7,14 @@ namespace VibeRe.Server.Services;
 
 public static class DeviceAccessEndpoints
 {
+    internal const string RoutePrefix = "/api/access";
+
     public static void MapDeviceAccess(this WebApplication app)
     {
-        var group = app.MapGroup("/api/access").AddEndpointFilter(async (context, next) =>
+        var group = app.MapGroup(RoutePrefix).AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             http.Response.Headers.CacheControl = "no-store";
-            if (!ClientAccessPolicy.IsSafeConnection(http)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (!HttpMethods.IsGet(http.Request.Method))
             {
                 try { await http.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(http); }
@@ -52,7 +53,7 @@ public static class DeviceAccessEndpoints
         {
             if (!ClientAccessPolicy.CanManage(http, await access.ResolveAsync(http))) return Results.StatusCode(403);
             var grant = await issuer.IssueSessionAsync("Browser on this server", TimeSpan.FromDays(30),
-                DevicePermissions.ProviderAccess | DevicePermissions.ManageDevices, http.RequestAborted);
+                DevicePermissions.ServerAccess | DevicePermissions.ManageDevices, http.RequestAborted);
             SetBrowserSession(http, grant);
             return Results.NoContent();
         });
@@ -62,22 +63,18 @@ public static class DeviceAccessEndpoints
             return Results.Ok((await devices.ListDevicesAsync(http.RequestAborted)).Select(Map));
         });
         group.MapDelete("/devices/{id:guid}", async (Guid id, HttpContext http, ClientAccessPolicy access,
-            IDeviceAccessService devices, DeviceConnectionGuard connections) =>
+            IDeviceAccessService devices) =>
         {
             if (!ClientAccessPolicy.CanManage(http, await access.ResolveAsync(http))) return Results.StatusCode(403);
             if (!await devices.RevokeDeviceAsync(id, http.RequestAborted)) return Results.NotFound();
-            connections.Revoke(id);
             return Results.NoContent();
         });
         group.MapPost("/disconnect", async (HttpContext http, ClientAccessPolicy access,
-            IDeviceAccessService devices, DeviceConnectionGuard connections) =>
+            IDeviceAccessService devices) =>
         {
             var client = await access.ResolveAsync(http);
             if (client.Device is { } device)
-            {
                 await devices.RevokeDeviceAsync(device.Id, http.RequestAborted);
-                connections.Revoke(device.Id);
-            }
             http.Response.Cookies.Delete(ClientAccessPolicy.CookieName(http), CookieOptions(http));
             return Results.NoContent();
         });

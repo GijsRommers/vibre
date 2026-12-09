@@ -5,13 +5,11 @@ using VibeRe.Server.Application.Access;
 
 namespace VibeRe.Server.Services;
 
-public sealed record AuthorizedClient(string? Token = null, DeviceInfo? Device = null, bool IsAdministrator = false)
+public sealed record AuthorizedClient(DeviceInfo? Device = null, bool IsAdministrator = false)
 {
     public bool Authorized => IsAdministrator || Device is not null;
-    public override string ToString() => $"AuthorizedClient {{ Device = {Device}, IsAdministrator = {IsAdministrator} }}";
 }
 
-// A single policy for HTTP endpoints, hub handshakes, and subsequent hub invocations.
 public sealed class ClientAccessPolicy(IConfiguration configuration, IDeviceAccessService devices)
 {
     // Origin-specific names prevent accidental overwrites, not cross-port disclosure: cookies are host-scoped.
@@ -22,12 +20,10 @@ public sealed class ClientAccessPolicy(IConfiguration configuration, IDeviceAcce
         var origin = $"{request.Scheme}://{request.Host.Host.ToLowerInvariant()}:{request.Host.Port ?? (request.IsHttps ? 443 : 80)}";
         return (request.IsHttps ? "__Host-vibere-device-" : "vibere-device-") + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin)))[..12].ToLowerInvariant();
     }
-    public const string ItemKey = "VibeRe.ClientAccess";
-
     public async Task<AuthorizedClient> ResolveAsync(HttpContext context, CancellationToken cancellationToken = default)
     {
         var request = context.Request;
-        // Durable credentials never belong in URLs, including WebSocket/SSE URLs.
+        // Durable credentials never belong in URLs.
         if (request.Query.ContainsKey("access_token")) return new();
         if (request.Headers.TryGetValue("Authorization", out var headers))
         {
@@ -36,7 +32,7 @@ public sealed class ClientAccessPolicy(IConfiguration configuration, IDeviceAcce
             var token = header[7..];
             var expected = configuration["Server:AccessToken"];
             if (!string.IsNullOrWhiteSpace(expected) && Equal(token, expected))
-                return new(token, IsAdministrator: true);
+                return new(IsAdministrator: true);
             return await FromDeviceAsync(token, cancellationToken);
         }
         // An invalid explicit credential must not fall back to local trust or another credential.
@@ -46,22 +42,11 @@ public sealed class ClientAccessPolicy(IConfiguration configuration, IDeviceAcce
             ? new(IsAdministrator: true) : new();
     }
 
-    // Hub callers retain this immutable handshake identity, not a disposed transport HttpContext.
-    public async Task<AuthorizedClient> RevalidateAsync(AuthorizedClient client, CancellationToken cancellationToken)
-    {
-        if (client.Device is not null) return await FromDeviceAsync(client.Token!, cancellationToken);
-        if (!client.IsAdministrator) return new();
-        var expected = configuration["Server:AccessToken"];
-        return client.Token is null
-            ? string.IsNullOrWhiteSpace(expected) ? client : new()
-            : !string.IsNullOrWhiteSpace(expected) && Equal(client.Token, expected) ? client : new();
-    }
-
     private async Task<AuthorizedClient> FromDeviceAsync(string token, CancellationToken cancellationToken)
     {
         var device = await devices.ValidateSessionAsync(token, cancellationToken);
-        return device is not null && device.Permissions.HasFlag(DevicePermissions.ProviderAccess)
-            ? new(token, device, device.Permissions.HasFlag(DevicePermissions.ManageDevices)) : new();
+        return device is not null && device.Permissions.HasFlag(DevicePermissions.ServerAccess)
+            ? new(device, device.Permissions.HasFlag(DevicePermissions.ManageDevices)) : new();
     }
 
     public static bool CanManage(HttpContext context, AuthorizedClient client) => IsLocal(context) && client.IsAdministrator;
